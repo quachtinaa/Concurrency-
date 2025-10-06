@@ -68,7 +68,7 @@ This directory contains 10 test cases ranging from simple to very complex aircra
 
 ```bash
 # Compile the program
-gcc runway.c -o runway -lpthread
+make
 
 # Run a specific test
 ./runway test_cases/test01_simple.txt
