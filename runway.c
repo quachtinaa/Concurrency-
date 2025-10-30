@@ -69,7 +69,6 @@ static int aircraft_since_break = 0;     /* Aircraft processed since last contro
 static int current_direction = NORTH;    /* Current runway direction (NORTH or SOUTH) */
 static int consecutive_direction = 0;    /* Consecutive aircraft in current direction */
 
-
 typedef struct 
 {
   int arrival_time;         // time between the arrival of this aircraft and the previous aircraft
@@ -80,11 +79,15 @@ typedef struct
   time_t arrival_timestamp; // timestamp when aircraft thread was created
 } aircraft_info;
 
-// initialize synchronization variables
-
-/* Called at beginning of simulation.  
- * Create/initialize all synchronization
- * variables and other global variables that you add.
+/* 
+ * Function: initialize
+ * Parameters: 
+ *  aircraft_info - pointer to aircraft information structure
+ *  filename - input file containing aircraft data
+ * Returns: int
+ * Description: initializes global synchronization variables, counters,
+ *  and loads aircraft information from input file. This function sets up
+ *  the simulation before the aircraft threads start
  */
 static int initialize(aircraft_info *ai, char *filename) 
 {
@@ -96,8 +99,11 @@ static int initialize(aircraft_info *ai, char *filename)
   current_direction     = NORTH;
   consecutive_direction = 0;
 
+  /* initialize synchronziation variables */
   pthread_mutex_init(&runway_lock, NULL);
   pthread_cond_init(&empty_runway, NULL);
+  pthread_cond_init(&emergency_prior, NULL);
+  pthread_cond_init(&controller_signal, NULL);
 
   /* seed random number generator for fuel reserves */
   srand(time(NULL));
@@ -133,8 +139,11 @@ static int initialize(aircraft_info *ai, char *filename)
   return i;
 }
 
-/* Code executed by controller to simulate taking a break 
- * You do not need to add anything here.  
+/* 
+ * Function: take_break
+ * Parameters: none
+ * Returns: void
+ * Description: code executed by the controller to simulate taking a break
  */
 __attribute__((unused)) static void take_break() 
 {
@@ -144,8 +153,11 @@ __attribute__((unused)) static void take_break()
   aircraft_since_break = 0;
 }
 
-/* Code executed to switch runway direction
- * You do not need to add anything here.
+/*
+ * Function: switch_direction
+ * Parameters: none
+ * Return: void
+ * Description: switches the runway direction between NORTH and SOUTH
  */
 __attribute__((unused)) static void switch_direction()
 {
@@ -259,8 +271,11 @@ void emergency_enter(aircraft_info *ai)
   consecutive_direction = consecutive_direction + 1;
 }
 
-/* Code executed by an aircraft to simulate the time spent on the runway
- * You do not need to add anything here.  
+/* 
+ * Function: use_runway
+ * Parameters: t - time spent on runway
+ * Return: void
+ * Description: simulates an aircraft occupying the runway for a specified amount of time t
  */
 static void use_runway(int t) 
 {
@@ -322,8 +337,8 @@ void* commercial_aircraft(void *ai_ptr)
   aircraft_info *ai = (aircraft_info*)ai_ptr;
   
   /* Record arrival time for fuel tracking */
-  ai->arrival_timestamp = time(NULL);
-
+    ai->arrival_timestamp = time(NULL);
+    
   /* Request runway access */
   commercial_enter(ai);
 
@@ -476,8 +491,7 @@ void* emergency_aircraft(void *ai_ptr)
   pthread_exit(NULL);
 }
 
-/* Main function sets up simulation and prints report
- * at the end.
+/* Main function sets up simulation and prints report at the end.
  * GUID: 355F4066-DA3E-4F74-9656-EF8097FBC985
  */
 int main(int nargs, char **args) 
@@ -486,9 +500,9 @@ int main(int nargs, char **args)
   int result;
   int num_aircraft;
   void *status;
-  pthread_t controller_tid;
-  pthread_t aircraft_tid[MAX_AIRCRAFT];
-  aircraft_info ai[MAX_AIRCRAFT];
+  pthread_t controller_tid; // thread ID for controller
+  pthread_t aircraft_tid[MAX_AIRCRAFT]; // array of thread IDs for each aircraft
+  aircraft_info ai[MAX_AIRCRAFT]; // array of structs holding aircraft info
 
   if (nargs != 2) 
   {
@@ -496,7 +510,7 @@ int main(int nargs, char **args)
     return EINVAL;
   }
 
-  num_aircraft = initialize(ai, args[1]);
+  num_aircraft = initialize(ai, args[1]); // initialize simulation
   if (num_aircraft > MAX_AIRCRAFT || num_aircraft <= 0) 
   {
     printf("Error:  Bad number of aircraft threads. "
@@ -506,6 +520,7 @@ int main(int nargs, char **args)
 
   printf("Starting runway simulation with %d aircraft ...\n", num_aircraft);
 
+  // start the controller thread
   result = pthread_create(&controller_tid, NULL, controller_thread, NULL);
 
   if (result) 
@@ -514,7 +529,8 @@ int main(int nargs, char **args)
     exit(1);
   }
 
-  for (i=0; i < num_aircraft; i++) 
+  // create aircraft threads
+  for (i = 0; i < num_aircraft; i++) 
   {
     ai[i].aircraft_id = i;
     sleep(ai[i].arrival_time);
@@ -544,6 +560,7 @@ int main(int nargs, char **args)
   }
 
   /* wait for all aircraft threads to finish */
+  // this ensures all aircrafts complete before ending simulation
   for (i = 0; i < num_aircraft; i++) 
   {
     pthread_join(aircraft_tid[i], &status);
