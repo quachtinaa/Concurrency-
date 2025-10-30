@@ -1,3 +1,7 @@
+// Tina Quach
+// 1002225646
+// CSE-3320-003
+
 /* Copyright (c) 2025 Trevor Bakker
 *
 * This program is free software: you can redistribute it and/or modify
@@ -46,16 +50,17 @@
 #define EAST  2
 #define WEST  4
 
-/* TODO */
-/* Add your synchronization variables here */
+// mutex to prevent multiple threads from accessing shared resource at same time
+static pthread_mutex_t runway_lock;
+
+// condition variables
+static pthread_cond_t empty_runway; // planes wait until runaway conditions allow entry
+static pthread_cond_t emergency_prior; // for emergency aircraft priority wakeups
+static pthread_cond_t controller_signal; // signal empty runway = controller can switch/take break
 
 /* basic information about simulation.  they are printed/checked at the end 
- * and in assert statements during execution.
- *
- * you are responsible for maintaining the integrity of these variables in the 
- * code that you develop. 
+ * and in assert statements during execution. 
  */
-
 static int aircraft_on_runway = 0;       /* Total number of aircraft currently on runway */
 static int commercial_on_runway = 0;     /* Total number of commercial aircraft on runway */
 static int cargo_on_runway = 0;          /* Total number of cargo aircraft on runway */
@@ -75,8 +80,10 @@ typedef struct
   time_t arrival_timestamp; // timestamp when aircraft thread was created
 } aircraft_info;
 
+// initialize synchronization variables
+
 /* Called at beginning of simulation.  
- * TODO: Create/initialize all synchronization
+ * Create/initialize all synchronization
  * variables and other global variables that you add.
  */
 static int initialize(aircraft_info *ai, char *filename) 
@@ -89,9 +96,8 @@ static int initialize(aircraft_info *ai, char *filename)
   current_direction     = NORTH;
   consecutive_direction = 0;
 
-  /* Initialize your synchronization variables (and 
-   * other variables you might use) here
-   */
+  pthread_mutex_init(&runway_lock, NULL);
+  pthread_cond_init(&empty_runway, NULL);
 
   /* seed random number generator for fuel reserves */
   srand(time(NULL));
