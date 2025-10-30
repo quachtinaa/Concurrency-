@@ -179,6 +179,12 @@ __attribute__((unused)) static void switch_direction()
 /* Code for the air traffic controller thread. This is fully implemented except for 
  * synchronization with the aircraft. See the comments within the function for details.
  */
+/* 
+ * Function: controller_thread
+ * Parameters: arg - void pointer, can be NULL
+ * Returns: void* 
+ * Description: monitors the runway state
+ */
 void *controller_thread(void *arg) 
 {
   // Suppress the warning for now
@@ -198,6 +204,14 @@ void *controller_thread(void *arg)
     /* priorities, and whether the controller needs a break.              */
     /* You need to add all of this.                                       */
     
+    pthread_mutex_lock(&runway_lock); // lock the runway
+
+    // after managing 8 aircraft operations (CONTROLLER_LIMIT), take a break
+    if (aircraft_since_break >= CONTROLLER_LIMIT)
+    {
+      
+    }
+
     /* Allow thread to be cancelled */
     pthread_testcancel();
     usleep(100000); // 100ms sleep to prevent busy waiting
@@ -338,7 +352,7 @@ void* commercial_aircraft(void *ai_ptr)
   
   /* Record arrival time for fuel tracking */
     ai->arrival_timestamp = time(NULL);
-    
+
   /* Request runway access */
   commercial_enter(ai);
 
