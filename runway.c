@@ -236,13 +236,13 @@ void commercial_enter(aircraft_info *arg)
 
   pthread_mutex_lock(&runway_lock);
 
-  // wait while runway is full
-  while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY)
+  // wait while runway is full or there is a cargo on runway
+  while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || cargo_on_runway > 0)
   {
     pthread_cond_wait(&empty_runway, &runway_lock);
   }
 
-  // now enter once the runway is not full
+  // now enter
   aircraft_on_runway    = aircraft_on_runway + 1;
   aircraft_since_break  = aircraft_since_break + 1;
   commercial_on_runway  = commercial_on_runway + 1;
@@ -266,6 +266,15 @@ void cargo_enter(aircraft_info *ai)
   /* controller breaks, fuel levels, emergency priorities, and fairness.   */
   /*  YOUR CODE HERE.                                                      */ 
 
+  pthread_mutex_lock(&runway_lock);
+
+  // wait while runway is full or there is a commercial on runway
+  while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || commercial_on_runway > 0)
+  {
+    pthread_cond_wait(&empty_runway, &runway_lock);
+  }
+
+  // now enter
   aircraft_on_runway    = aircraft_on_runway + 1;
   aircraft_since_break  = aircraft_since_break + 1;
   cargo_on_runway       = cargo_on_runway + 1;
@@ -329,13 +338,15 @@ static void commercial_leave()
  */
 static void cargo_leave() 
 {
-  /* 
-   * TODO
-   * YOUR CODE HERE. 
-   */
+  pthread_mutex_lock(&runway_lock);
 
   aircraft_on_runway = aircraft_on_runway - 1;
   cargo_on_runway = cargo_on_runway - 1;
+
+  // notify one waiting thread that runway capacity is free
+  pthread_cond_signal(&empty_runway);
+
+  pthread_mutex_unlock(&runway_lock);
 }
 
 /* Code executed by an emergency aircraft when leaving the runway.
