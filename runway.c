@@ -176,9 +176,6 @@ __attribute__((unused)) static void switch_direction()
          current_direction == NORTH ? "NORTH" : "SOUTH");
 }
 
-/* Code for the air traffic controller thread. This is fully implemented except for 
- * synchronization with the aircraft. See the comments within the function for details.
- */
 /* 
  * Function: controller_thread
  * Parameters: arg - void pointer, can be NULL
@@ -204,13 +201,13 @@ void *controller_thread(void *arg)
     /* priorities, and whether the controller needs a break.              */
     /* You need to add all of this.                                       */
     
-    pthread_mutex_lock(&runway_lock); // lock the runway
+    // pthread_mutex_lock(&runway_lock); // lock the runway
 
-    // after managing 8 aircraft operations (CONTROLLER_LIMIT), take a break
+    /* after managing 8 aircraft operations (CONTROLLER_LIMIT), take a break
     if (aircraft_since_break >= CONTROLLER_LIMIT)
     {
       
-    }
+    } */
 
     /* Allow thread to be cancelled */
     pthread_testcancel();
@@ -219,11 +216,12 @@ void *controller_thread(void *arg)
   pthread_exit(NULL);
 }
 
-
-/* Code executed by a commercial aircraft to enter the runway.
- * You have to implement this.  Do not delete the assert() statements,
- * but feel free to add your own.
- */
+/*
+ * Function: commercial_enter
+ * Parameter: arg - pointer to an aircraft_info structure
+ * Returns: void
+ * Description: Code executed by a commercial aircraft to enter the runway.
+*/
 void commercial_enter(aircraft_info *arg) 
 {
   // Suppress the compiler warning
@@ -236,10 +234,21 @@ void commercial_enter(aircraft_info *arg)
   /* controller breaks, fuel levels, emergency priorities, and fairness.   */
   /*  YOUR CODE HERE.                                                      */ 
 
+  pthread_mutex_lock(&runway_lock);
+
+  // wait while runway is full
+  while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY)
+  {
+    pthread_cond_wait(&empty_runway, &runway_lock);
+  }
+
+  // now enter once the runway is not full
   aircraft_on_runway    = aircraft_on_runway + 1;
   aircraft_since_break  = aircraft_since_break + 1;
   commercial_on_runway  = commercial_on_runway + 1;
   consecutive_direction = consecutive_direction + 1;
+
+  pthread_mutex_unlock(&runway_lock);
 }
 
 /* Code executed by a cargo aircraft to enter the runway.
@@ -303,13 +312,15 @@ static void use_runway(int t)
  */
 static void commercial_leave() 
 {
-  /* 
-   *  TODO
-   *  YOUR CODE HERE. 
-   */
+  pthread_mutex_lock(&runway_lock);
 
   aircraft_on_runway = aircraft_on_runway - 1;
   commercial_on_runway = commercial_on_runway - 1;
+
+  // notify one waiting thread that runway capacity is free
+  pthread_cond_signal(&empty_runway);
+
+  pthread_mutex_unlock(&runway_lock);
 }
 
 /* Code executed by a cargo aircraft when leaving the runway.
