@@ -55,8 +55,6 @@ static pthread_mutex_t runway_lock;
 
 // condition variables
 static pthread_cond_t empty_runway; // planes wait until runaway conditions allow entry
-static pthread_cond_t emergency_prior; // for emergency aircraft priority wakeups
-static pthread_cond_t controller_signal; // signal empty runway = controller can switch/take break
 
 /* basic information about simulation.  they are printed/checked at the end 
  * and in assert statements during execution. 
@@ -68,6 +66,7 @@ static int emergency_on_runway = 0;      /* Total number of emergency aircraft o
 static int aircraft_since_break = 0;     /* Aircraft processed since last controller break */
 static int current_direction = NORTH;    /* Current runway direction (NORTH or SOUTH) */
 static int consecutive_direction = 0;    /* Consecutive aircraft in current direction */
+static int controller_on_break = 0; // 0 = controller is available, 1 = controller is on break*/
 
 typedef struct 
 {
@@ -102,8 +101,6 @@ static int initialize(aircraft_info *ai, char *filename)
   /* initialize synchronziation variables */
   pthread_mutex_init(&runway_lock, NULL);
   pthread_cond_init(&empty_runway, NULL);
-  pthread_cond_init(&emergency_prior, NULL);
-  pthread_cond_init(&controller_signal, NULL);
 
   /* seed random number generator for fuel reserves */
   srand(time(NULL));
@@ -192,23 +189,35 @@ void *controller_thread(void *arg)
   /* Loop while waiting for aircraft to arrive. */
   while (1) 
   {
-    /* TODO */
-    /* Add code here to handle aircraft requests, controller breaks,      */
-    /* and runway direction switches.                                     */
-    /* Currently the body of the loop is empty.  There's no communication */
-    /* between controller and aircraft, i.e. all aircraft are admitted    */
-    /* without regard for runway capacity, aircraft type, direction,      */
-    /* priorities, and whether the controller needs a break.              */
-    /* You need to add all of this.                                       */
-    
-    // pthread_mutex_lock(&runway_lock); // lock the runway
+    // lock the runway
+    pthread_mutex_lock(&runway_lock); 
 
-    /* after managing 8 aircraft operations (CONTROLLER_LIMIT), take a break
+    /* after managing 8 aircraft operations (CONTROLLER_LIMIT), take a break */
     if (aircraft_since_break >= CONTROLLER_LIMIT)
     {
-      
-    } */
 
+      // wait until runwayh is empty before taking a break
+      while (aircraft_on_runway > 0)
+      {
+        pthread_cond_wait(&empty_runway, &runway_lock);
+      }
+
+      printf("Controller taking a break....\n");
+      controller_on_break = 1;
+
+      pthread_mutex_unlock(&runway_lock); // unlock while sleeping
+      take_break();
+      pthread_mutex_lock(&runway_lock); // lock again after break
+
+      // reset the aircraft count and controller
+      aircraft_since_break = 0;
+      controller_on_break = 0;
+      printf("Conrtoller back from break.\n");
+
+      pthread_cond_broadcast(&empty_runway); // wake all waiting aircraft
+    }
+
+    pthread_mutex_unlock(&runway_lock); // unlock before sleeping to avoid blocking others
     /* Allow thread to be cancelled */
     pthread_testcancel();
     usleep(100000); // 100ms sleep to prevent busy waiting
@@ -237,7 +246,7 @@ void commercial_enter(aircraft_info *arg)
   pthread_mutex_lock(&runway_lock);
 
   // wait while runway is full or there is a cargo on runway
-  while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || cargo_on_runway > 0)
+  while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || cargo_on_runway > 0 || controller_on_break)
   {
     pthread_cond_wait(&empty_runway, &runway_lock);
   }
@@ -269,7 +278,8 @@ void cargo_enter(aircraft_info *ai)
   pthread_mutex_lock(&runway_lock);
 
   // wait while runway is full or there is a commercial on runway
-  while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || commercial_on_runway > 0)
+  while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || commercial_on_runway > 0 || 
+    controller_on_break)
   {
     pthread_cond_wait(&empty_runway, &runway_lock);
   }
