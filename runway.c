@@ -279,6 +279,8 @@ void cargo_enter(aircraft_info *ai)
   aircraft_since_break  = aircraft_since_break + 1;
   cargo_on_runway       = cargo_on_runway + 1;
   consecutive_direction = consecutive_direction + 1;
+
+  pthread_mutex_unlock(&runway_lock);
 }
 
 /* Code executed by an emergency aircraft to enter the runway.
