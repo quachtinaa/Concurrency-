@@ -68,6 +68,12 @@ static int current_direction = NORTH;    /* Current runway direction (NORTH or S
 static int consecutive_direction = 0;    /* Consecutive aircraft in current direction */
 static int controller_on_break = 0; // 0 = controller is available, 1 = controller is on break*/
 
+/* variables so we know if there are aircrafts waiting for NORTH or SOUTH
+so the controller knows whether a switch is needed */
+static int waiting_for_north = 0;
+static int waiting_for_south = 0;
+
+
 typedef struct 
 {
   int arrival_time;         // time between the arrival of this aircraft and the previous aircraft
@@ -196,7 +202,7 @@ void *controller_thread(void *arg)
     if (aircraft_since_break >= CONTROLLER_LIMIT)
     {
 
-      // wait until runwayh is empty before taking a break
+      // wait until runway is empty before taking a break
       while (aircraft_on_runway > 0)
       {
         pthread_cond_wait(&empty_runway, &runway_lock);
@@ -212,12 +218,36 @@ void *controller_thread(void *arg)
       // reset the aircraft count and controller
       aircraft_since_break = 0;
       controller_on_break = 0;
-      printf("Conrtoller back from break.\n");
+      printf("Controller back from break.\n");
 
       pthread_cond_broadcast(&empty_runway); // wake all waiting aircraft
     }
 
+    // direction switching -> only consider switching when it is empty
+    if (aircraft_on_runway == 0 && consecutive_direction >= DIRECTION_LIMIT)
+    {
+      {
+        // switch the direction to the opposite
+        if (current_direction == NORTH && waiting_for_south > 0)
+        {
+          pthread_mutex_unlock(&runway_lock);
+          switch_direction();
+          pthread_mutex_lock(&runway_lock);
+
+          pthread_cond_broadcast(&empty_runway);
+        }
+        else if (current_direction == SOUTH && waiting_for_north > 0)
+        {
+          pthread_mutex_unlock(&runway_lock);
+          switch_direction();
+          pthread_mutex_lock(&runway_lock);
+          pthread_cond_broadcast(&empty_runway);
+        }
+      }
+    }
+
     pthread_mutex_unlock(&runway_lock); // unlock before sleeping to avoid blocking others
+    
     /* Allow thread to be cancelled */
     pthread_testcancel();
     usleep(100000); // 100ms sleep to prevent busy waiting
@@ -236,22 +266,25 @@ void commercial_enter(aircraft_info *arg)
   // Suppress the compiler warning
   (void)arg;
 
-  /* TODO */
-  /* Request permission to use the runway. You might also want to add      */
-  /* synchronization for the simulation variables below.                   */
-  /* Consider: runway capacity, direction (commercial prefer NORTH),       */
-  /* controller breaks, fuel levels, emergency priorities, and fairness.   */
-  /*  YOUR CODE HERE.                                                      */ 
-
   pthread_mutex_lock(&runway_lock);
 
-  // wait while runway is full or there is a cargo on runway
-  while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || cargo_on_runway > 0 || controller_on_break)
+  // commercial wants NORTH 
+  waiting_for_north++;
+
+  /* wait conditions:
+   * 1. runway is full (2 max)
+   * 2. there is no cargo on runway
+   * 3. controller is on break
+   * 4. current direction is not NORTH
+  */
+  while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || cargo_on_runway > 0 || controller_on_break ||
+  current_direction != NORTH || (consecutive_direction >= DIRECTION_LIMIT && waiting_for_south > 0))
   {
     pthread_cond_wait(&empty_runway, &runway_lock);
   }
 
   // now enter
+  waiting_for_north--;
   aircraft_on_runway    = aircraft_on_runway + 1;
   aircraft_since_break  = aircraft_since_break + 1;
   commercial_on_runway  = commercial_on_runway + 1;
@@ -268,23 +301,25 @@ void cargo_enter(aircraft_info *ai)
 {
   (void)ai;
 
-  /* TODO */
-  /* Request permission to use the runway. You might also want to add      */
-  /* synchronization for the simulation variables below.                   */
-  /* Consider: runway capacity, direction (cargo prefer SOUTH),            */
-  /* controller breaks, fuel levels, emergency priorities, and fairness.   */
-  /*  YOUR CODE HERE.                                                      */ 
-
   pthread_mutex_lock(&runway_lock);
 
-  // wait while runway is full or there is a commercial on runway
-  while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || commercial_on_runway > 0 || 
-    controller_on_break)
+  waiting_for_south++;
+
+/* wait conditions:
+   * 1. runway is full (2 max)
+   * 2. there is no commercial on runway
+   * 3. controller is on break
+   * 4. current direction is not SOUTH
+  */
+ while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || commercial_on_runway > 0 || 
+  controller_on_break || current_direction != SOUTH ||
+  (consecutive_direction >= DIRECTION_LIMIT && waiting_for_north > 0))
   {
     pthread_cond_wait(&empty_runway, &runway_lock);
   }
 
   // now enter
+  waiting_for_south--;
   aircraft_on_runway    = aircraft_on_runway + 1;
   aircraft_since_break  = aircraft_since_break + 1;
   cargo_on_runway       = cargo_on_runway + 1;
@@ -339,7 +374,7 @@ static void commercial_leave()
   commercial_on_runway = commercial_on_runway - 1;
 
   // notify one waiting thread that runway capacity is free
-  pthread_cond_signal(&empty_runway);
+  pthread_cond_broadcast(&empty_runway);
 
   pthread_mutex_unlock(&runway_lock);
 }
@@ -356,7 +391,7 @@ static void cargo_leave()
   cargo_on_runway = cargo_on_runway - 1;
 
   // notify one waiting thread that runway capacity is free
-  pthread_cond_signal(&empty_runway);
+  pthread_cond_broadcast(&empty_runway);
 
   pthread_mutex_unlock(&runway_lock);
 }
