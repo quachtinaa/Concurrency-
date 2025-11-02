@@ -536,9 +536,11 @@ static void use_runway(int t)
   sleep(t);
 }
 
-/* Code executed by a commercial aircraft when leaving the runway.
- * You need to implement this.  Do not delete the assert() statements,
- * but feel free to add as many of your own as you like.
+/*
+ * Function: commercial_leave
+ * Parameters: none
+ * Returns: void
+ * Description: Code executed by a commercial aircraft when leaving the runway.. 
  */
 static void commercial_leave() 
 {
@@ -552,9 +554,11 @@ static void commercial_leave()
   pthread_mutex_unlock(&runway_lock);
 }
 
-/* Code executed by a cargo aircraft when leaving the runway.
- * You need to implement this.  Do not delete the assert() statements,
- * but feel free to add as many of your own as you like.
+/*
+ * Function: cargo_leave
+ * Parameters: none
+ * Returns: void
+ * Description: Code executed by a cargo aircraft when leaving the runway.. 
  */
 static void cargo_leave() 
 {
@@ -568,9 +572,11 @@ static void cargo_leave()
   pthread_mutex_unlock(&runway_lock);
 }
 
-/* Code executed by an emergency aircraft when leaving the runway.
- * You need to implement this.  Do not delete the assert() statements,
- * but feel free to add as many of your own as you like.
+/*
+ * Function: emergency_leave
+ * Parameters: none
+ * Returns: void
+ * Description: Code executed by an emergency aircraft when leaving the runway. 
  */
 static void emergency_leave() 
 {
