@@ -50,11 +50,7 @@
 #define EAST  2
 #define WEST  4
 
-// queue variables
-#define MAX_QUEUE 1000
-static int waiting_queue[MAX_QUEUE]; // stores type of aircraft waiting to enter
-static int queue_start = 0;
-static int queue_end = 0;
+#define MAX_QUEUE MAX_AIRCRAFT
 
 // mutex to prevent multiple threads from accessing shared resource at same time
 static pthread_mutex_t runway_lock;
@@ -90,25 +86,58 @@ typedef struct
   time_t arrival_timestamp; // timestamp when aircraft thread was created
 } aircraft_info;
 
+//queue variables
+static aircraft_info* waiting_queue[MAX_QUEUE]; // stores type of aircraft waiting to enter
+static int queue_start = 0;
+static int queue_end = 0;
+
 /*
- * Function: enqueue_waiting */
-static void enqueue_waiting(int type)
+ * Function: enqueue_waiting 
+ * Parameters: aircraft_info *ai - pointer referencing to the aircraft information struct
+ * Returns: void
+ * Description: Adds the aircraft type to the waiting queue 
+ */
+static void enqueue_waiting(aircraft_info *ai)
 {
-  waiting_queue[queue_end] = type;
+  waiting_queue[queue_end] = ai;
   queue_end = (queue_end + 1) % MAX_QUEUE;
 }
 
-static int peek_queue()
+/*
+ * Function: peek_queue
+ * Parameters: none
+ * Returns: int
+ * Description: Peeks at the front of the waiting queue to determine which aircraft type is next in
+ * line to enter the runway 
+ */
+static aircraft_info* peek_queue()
 {
   if (queue_start == queue_end)
   {
-    return -1; // empty queue
+    return NULL; // empty queue
   }
   
   return waiting_queue[queue_start];
 }
 
-static void dequeue_queue()
+/* 
+ * Function: is_in_front
+ * Parameters: aircraft_info *ai that references to aircraft info structure
+ * Returns: int
+ * Description: checks if the given aircraft is at the front 
+ */
+static int is_in_front(aircraft_info *ai)
+{
+  return peek_queue() == ai;
+}
+
+/*
+ * Function: dequeue_waiting
+ * Parameters: none
+ * Returns: void
+ * Description: Removes the aircraft type at the front of the waiting queue
+ */
+static void dequeue_waiting()
 {
   if (queue_start != queue_end)
   {
@@ -304,7 +333,7 @@ void commercial_enter(aircraft_info *arg)
   waiting_for_north++;
 
   // add to queue if not already waiting
-  enqueue_waiting(COMMERCIAL);
+  enqueue_waiting(arg);
 
   /* wait conditions:
    * 1. runway is full (2 max)
@@ -315,15 +344,15 @@ void commercial_enter(aircraft_info *arg)
    * 5. 3 consecutive aircrafts using 1 direction = must switch for another direction aircrafts 
   */
   while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || cargo_on_runway > 0 || controller_on_break 
-  || current_direction != NORTH || peek_queue() != COMMERCIAL ||
-  (consecutive_direction >= DIRECTION_LIMIT && waiting_for_south > 0))
+  || current_direction != NORTH || !is_in_front(arg) || (peek_queue() && peek_queue()->aircraft_type == 
+  EMERGENCY) || (consecutive_direction >= DIRECTION_LIMIT && waiting_for_south > 0))
   {
     pthread_cond_wait(&empty_runway, &runway_lock);
   }
 
   // aircrafts are now allowed to enter, update the counters and state
   waiting_for_north = waiting_for_north - 1;
-  dequeue_queue();
+  dequeue_waiting();
   aircraft_on_runway    = aircraft_on_runway + 1;
   aircraft_since_break  = aircraft_since_break + 1;
   commercial_on_runway  = commercial_on_runway + 1;
@@ -348,7 +377,7 @@ void cargo_enter(aircraft_info *ai)
   waiting_for_south++;
   
   // add to waiting queue
-  enqueue_waiting(CARGO);
+  enqueue_waiting(ai);
 
 /* wait conditions:
    * 1. runway is full (2 max)
@@ -358,16 +387,16 @@ void cargo_enter(aircraft_info *ai)
    * 4. current direction is not SOUTH
    * 5. 3 consecutive direction go = must switch if there's aircrafts waiting on other direction
   */
- while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || commercial_on_runway > 0 || controller_on_break || 
-  current_direction != SOUTH || peek_queue() != CARGO ||
-  (consecutive_direction >= DIRECTION_LIMIT && waiting_for_north > 0))
+ while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || commercial_on_runway > 0 || controller_on_break 
+  || current_direction != SOUTH || !is_in_front(ai) || (peek_queue() && peek_queue()->aircraft_type 
+  == EMERGENCY) || (consecutive_direction >= DIRECTION_LIMIT && waiting_for_north > 0))
   {
     pthread_cond_wait(&empty_runway, &runway_lock);
   }
 
   // aircrafts are now allowed to enter, update the counters and state
   waiting_for_south = waiting_for_south - 1;
-  dequeue_queue();
+  dequeue_waiting();
   aircraft_on_runway    = aircraft_on_runway + 1;
   aircraft_since_break  = aircraft_since_break + 1;
   cargo_on_runway       = cargo_on_runway + 1;
@@ -384,19 +413,22 @@ void cargo_enter(aircraft_info *ai)
 */
 void emergency_enter(aircraft_info *ai) 
 {
-  (void)ai;
+  pthread_mutex_lock(&runway_lock);
 
-  /* TODO */
-  /* Request permission to use the runway. You might also want to add      */
-  /* synchronization for the simulation variables below.                   */
-  /* Emergency aircraft have priority and must be admitted within 30s,     */
-  /* but still respect runway capacity and controller breaks.              */
-  /* Emergency aircraft can use either direction.                          */
-  /*  YOUR CODE HERE.                                                      */ 
+  // add to queue
+  enqueue_waiting(ai);
 
-  // wait until runway has free capacity and controller isn't on break
-  while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || controller_on_break)
+  time_t start_time = time(NULL);
+
+  while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || controller_on_break || !is_in_front(ai))
   {
+    // check if 30s passed
+    time_t now = time(NULL);
+    if (difftime(now, start_time) >= EMERGENCY_TIMEOUT)
+    {
+        printf("EMERGENCY aircraft %d admitted due to 30s timeout\n", ai->aircraft_id);
+        break;
+    }
     pthread_cond_wait(&empty_runway, &runway_lock);
   }
 
@@ -405,6 +437,10 @@ void emergency_enter(aircraft_info *ai)
   aircraft_since_break = aircraft_since_break + 1;
   emergency_on_runway = emergency_on_runway + 1;
   consecutive_direction = consecutive_direction + 1;
+
+  dequeue_waiting();
+
+  pthread_mutex_unlock(&runway_lock);
 }
 
 /* 
