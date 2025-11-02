@@ -50,6 +50,12 @@
 #define EAST  2
 #define WEST  4
 
+// queue variables
+#define MAX_QUEUE 1000
+static int waiting_queue[MAX_QUEUE]; // stores type of aircraft waiting to enter
+static int queue_start = 0;
+static int queue_end = 0;
+
 // mutex to prevent multiple threads from accessing shared resource at same time
 static pthread_mutex_t runway_lock;
 
@@ -83,6 +89,32 @@ typedef struct
   int fuel_reserve;         // Randomly assigned fuel reserve (FUEL_MIN to FUEL_MAX seconds)
   time_t arrival_timestamp; // timestamp when aircraft thread was created
 } aircraft_info;
+
+/*
+ * Function: enqueue_waiting */
+static void enqueue_waiting(int type)
+{
+  waiting_queue[queue_end] = type;
+  queue_end = (queue_end + 1) % MAX_QUEUE;
+}
+
+static int peek_queue()
+{
+  if (queue_start == queue_end)
+  {
+    return -1; // empty queue
+  }
+  
+  return waiting_queue[queue_start];
+}
+
+static void dequeue_queue()
+{
+  if (queue_start != queue_end)
+  {
+    queue_start = (queue_start + 1) % MAX_QUEUE;
+  }
+}
 
 /* 
  * Function: initialize
@@ -210,7 +242,6 @@ void *controller_thread(void *arg)
 
       printf("Controller taking a break....\n");
       controller_on_break = 1;
-
       pthread_mutex_unlock(&runway_lock); // unlock while sleeping
       take_break();
       pthread_mutex_lock(&runway_lock); // lock again after break
@@ -223,21 +254,22 @@ void *controller_thread(void *arg)
       pthread_cond_broadcast(&empty_runway); // wake all waiting aircraft
     }
 
-    // direction switching -> only consider switching when it is empty
-    if (aircraft_on_runway == 0 && consecutive_direction >= DIRECTION_LIMIT)
+    /* direction switching -> only consider switching when it is empty and opposite-type waiting */
+    if (aircraft_on_runway == 0)
     {
       {
         // switch the direction to the opposite
         if (current_direction == NORTH && waiting_for_south > 0)
         {
+          // switch to SOUTH
           pthread_mutex_unlock(&runway_lock);
           switch_direction();
           pthread_mutex_lock(&runway_lock);
-
           pthread_cond_broadcast(&empty_runway);
         }
         else if (current_direction == SOUTH && waiting_for_north > 0)
         {
+          // switch to NORTH
           pthread_mutex_unlock(&runway_lock);
           switch_direction();
           pthread_mutex_lock(&runway_lock);
@@ -268,23 +300,30 @@ void commercial_enter(aircraft_info *arg)
 
   pthread_mutex_lock(&runway_lock);
 
-  // commercial wants NORTH 
+  // mark this commercial - it prefers NORTH
   waiting_for_north++;
+
+  // add to queue if not already waiting
+  enqueue_waiting(COMMERCIAL);
 
   /* wait conditions:
    * 1. runway is full (2 max)
-   * 2. there is no cargo on runway
+   * 2. there's no cargo on runway
+   * 3. there's a cargo waiting with higher priority
    * 3. controller is on break
    * 4. current direction is not NORTH
+   * 5. 3 consecutive aircrafts using 1 direction = must switch for another direction aircrafts 
   */
-  while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || cargo_on_runway > 0 || controller_on_break ||
-  current_direction != NORTH || (consecutive_direction >= DIRECTION_LIMIT && waiting_for_south > 0))
+  while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || cargo_on_runway > 0 || controller_on_break 
+  || current_direction != NORTH || peek_queue() != COMMERCIAL ||
+  (consecutive_direction >= DIRECTION_LIMIT && waiting_for_south > 0))
   {
     pthread_cond_wait(&empty_runway, &runway_lock);
   }
 
-  // now enter
-  waiting_for_north--;
+  // aircrafts are now allowed to enter, update the counters and state
+  waiting_for_north = waiting_for_north - 1;
+  dequeue_queue();
   aircraft_on_runway    = aircraft_on_runway + 1;
   aircraft_since_break  = aircraft_since_break + 1;
   commercial_on_runway  = commercial_on_runway + 1;
@@ -293,33 +332,42 @@ void commercial_enter(aircraft_info *arg)
   pthread_mutex_unlock(&runway_lock);
 }
 
-/* Code executed by a cargo aircraft to enter the runway.
- * You have to implement this.  Do not delete the assert() statements,
- * but feel free to add your own.
- */
+/*
+ * Function: commercial_enter
+ * Parameter: ai - pointer to an aircraft_info structure
+ * Returns: void
+ * Description: Code executed by a cargo aircraft to enter the runway.
+*/
 void cargo_enter(aircraft_info *ai) 
 {
   (void)ai;
 
   pthread_mutex_lock(&runway_lock);
 
+  // mark this cargo- it prefers SOUTH
   waiting_for_south++;
+  
+  // add to waiting queue
+  enqueue_waiting(CARGO);
 
 /* wait conditions:
    * 1. runway is full (2 max)
    * 2. there is no commercial on runway
+   * 3. there is a commercial waiting with higher priority
    * 3. controller is on break
    * 4. current direction is not SOUTH
+   * 5. 3 consecutive direction go = must switch if there's aircrafts waiting on other direction
   */
- while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || commercial_on_runway > 0 || 
-  controller_on_break || current_direction != SOUTH ||
+ while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || commercial_on_runway > 0 || controller_on_break || 
+  current_direction != SOUTH || peek_queue() != CARGO ||
   (consecutive_direction >= DIRECTION_LIMIT && waiting_for_north > 0))
   {
     pthread_cond_wait(&empty_runway, &runway_lock);
   }
 
-  // now enter
-  waiting_for_south--;
+  // aircrafts are now allowed to enter, update the counters and state
+  waiting_for_south = waiting_for_south - 1;
+  dequeue_queue();
   aircraft_on_runway    = aircraft_on_runway + 1;
   aircraft_since_break  = aircraft_since_break + 1;
   cargo_on_runway       = cargo_on_runway + 1;
@@ -328,10 +376,12 @@ void cargo_enter(aircraft_info *ai)
   pthread_mutex_unlock(&runway_lock);
 }
 
-/* Code executed by an emergency aircraft to enter the runway.
- * You have to implement this.  Do not delete the assert() statements,
- * but feel free to add your own.
- */
+/*
+ * Function: emergency_enter
+ * Parameter: ai - pointer to an aircraft_info structure
+ * Returns: void
+ * Description: Code executed by an emergency aircraft to enter the runway.
+*/
 void emergency_enter(aircraft_info *ai) 
 {
   (void)ai;
@@ -344,6 +394,13 @@ void emergency_enter(aircraft_info *ai)
   /* Emergency aircraft can use either direction.                          */
   /*  YOUR CODE HERE.                                                      */ 
 
+  // wait until runway has free capacity and controller isn't on break
+  while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || controller_on_break)
+  {
+    pthread_cond_wait(&empty_runway, &runway_lock);
+  }
+
+  // aircrafts are now allowed to enter, update the counters and state
   aircraft_on_runway = aircraft_on_runway + 1;
   aircraft_since_break = aircraft_since_break + 1;
   emergency_on_runway = emergency_on_runway + 1;
@@ -361,7 +418,6 @@ static void use_runway(int t)
   sleep(t);
 }
 
-
 /* Code executed by a commercial aircraft when leaving the runway.
  * You need to implement this.  Do not delete the assert() statements,
  * but feel free to add as many of your own as you like.
@@ -373,9 +429,8 @@ static void commercial_leave()
   aircraft_on_runway = aircraft_on_runway - 1;
   commercial_on_runway = commercial_on_runway - 1;
 
-  // notify one waiting thread that runway capacity is free
+  // broadcast so waiting aircrafts can recheck conditions
   pthread_cond_broadcast(&empty_runway);
-
   pthread_mutex_unlock(&runway_lock);
 }
 
@@ -390,9 +445,8 @@ static void cargo_leave()
   aircraft_on_runway = aircraft_on_runway - 1;
   cargo_on_runway = cargo_on_runway - 1;
 
-  // notify one waiting thread that runway capacity is free
+  // broadcast so waiting aircrafts can recheck conditions
   pthread_cond_broadcast(&empty_runway);
-
   pthread_mutex_unlock(&runway_lock);
 }
 
@@ -402,18 +456,21 @@ static void cargo_leave()
  */
 static void emergency_leave() 
 {
-  /* 
-   * TODO
-   * YOUR CODE HERE. 
-   */
+  pthread_mutex_lock(&runway_lock);
 
   aircraft_on_runway = aircraft_on_runway - 1;
   emergency_on_runway = emergency_on_runway - 1;
+
+  // broadcast so waiting aircrafts can recheck conditions
+  pthread_cond_broadcast(&empty_runway);
+  pthread_mutex_unlock(&runway_lock);
 }
 
-/* Main code for commercial aircraft threads.  
- * You do not need to change anything here, but you can add
- * debug statements to help you during development/debugging.
+/*
+ * Function: commercial_aircraft
+ * Parameters: *ai_ptr - pointer to aircraft_info structure (the commercial aircraft)
+ * Returns: void* (pthreads)
+ * Description: Simulates the behavior of a commercial aircraft thread 
  */
 void* commercial_aircraft(void *ai_ptr) 
 {
@@ -461,9 +518,11 @@ void* commercial_aircraft(void *ai_ptr)
   pthread_exit(NULL);
 }
 
-/* Main code for cargo aircraft threads.
- * You do not need to change anything here, but you can add
- * debug statements to help you during development/debugging.
+/*
+ * Function: cargo_aircraft
+ * Parameters: *ai_ptr - pointer to aircraft_info structure (the cargo aircraft)
+ * Returns: void* (pthreads)
+ * Description: Simulates the behavior of a cargo aircraft thread 
  */
 void* cargo_aircraft(void *ai_ptr) 
 {
@@ -518,9 +577,11 @@ void* cargo_aircraft(void *ai_ptr)
   pthread_exit(NULL);
 }
 
-/* Main code for emergency aircraft threads.
- * You do not need to change anything here, but you can add
- * debug statements to help you during development/debugging.
+/*
+ * Function: emergency_aircraft
+ * Parameters: *ai_ptr - pointer to aircraft_info structure (the emergency aircraft)
+ * Returns: void* (pthreads)
+ * Description: Simulates the behavior of an emergency aircraft thread 
  */
 void* emergency_aircraft(void *ai_ptr) 
 {
