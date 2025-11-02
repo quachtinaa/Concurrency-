@@ -145,6 +145,48 @@ static void dequeue_waiting()
   }
 }
 
+/*
+ * Function: remove_from_queue
+ * ParametersL ai - pointer to the aircraft_info that we want to remove
+ * Returns: void
+ * Description: removes the aircraft from the waiting queue if not in front 
+ * Note: caller must hold runway_lock */
+static void remove_from_queue(aircraft_info *ai)
+{
+  if (queue_start == queue_end) 
+    return; // empty queue
+
+  int i = queue_start;
+  int found = 0;
+
+  // find the element
+  while (i != queue_end)
+  {
+    if (waiting_queue[i] == ai)
+    {
+      found = 1;
+      break;
+    }
+    i = (i + 1) % MAX_QUEUE;
+  }
+
+  if (!found) // not found
+    return;
+
+  // shift elements after i left by one position
+  int read = (i + 1) % MAX_QUEUE;
+  int write = i;
+  while (read != queue_end)
+  {
+    waiting_queue[write] = waiting_queue[read];
+    write = (write + 1) % MAX_QUEUE;
+    read = (read + 1) % MAX_QUEUE;
+  }
+
+  // move queue_end back one position
+  queue_end = (queue_end - 1 + MAX_QUEUE) % MAX_QUEUE;
+}
+
 /* 
  * Function: initialize
  * Parameters: 
@@ -418,27 +460,67 @@ void emergency_enter(aircraft_info *ai)
   // add to queue
   enqueue_waiting(ai);
 
-  time_t start_time = time(NULL);
-
-  while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || controller_on_break || !is_in_front(ai))
+  // record absolute deadline for timeout
+  struct timespec start_time;
+  clock_gettime(CLOCK_REALTIME, &start_time);
+  double deadline = start_time.tv_sec + (start_time.tv_nsec / 1e9) + (double)EMERGENCY_TIMEOUT;
+  int time_out = 0;
+  
+  /* if we are at the front AND there is capacity + controller not on break, enter immediately
+  o/w if we exceeded timeout, take priority but still wait for next free slot
+  o/w wait on condition variable and re-check
+  */
+  while(1)
   {
-    // check if 30s passed
-    time_t now = time(NULL);
-    if (difftime(now, start_time) >= EMERGENCY_TIMEOUT)
+    // compute current time and elapsed
+    struct timespec now_ts;
+    clock_gettime(CLOCK_REALTIME, &now_ts);
+    double now = now_ts.tv_sec + (now_ts.tv_nsec / 1e9);
+
+    // if we are in front of queue, runway has room, and controller not on break = enter
+    if (is_in_front(ai) && aircraft_on_runway < MAX_RUNWAY_CAPACITY && !controller_on_break)
     {
-        printf("EMERGENCY aircraft %d admitted due to 30s timeout\n", ai->aircraft_id);
-        break;
+      dequeue_waiting(); // ai is in front of queue
+      aircraft_on_runway++;
+      aircraft_since_break++;
+      emergency_on_runway++;
+      consecutive_direction++;
+      pthread_mutex_unlock(&runway_lock);
+      return;
     }
+
+    /* in case that timeout passed, mark time_out and break to wait for next free slot */
+    if (!time_out && now >= deadline)
+    {
+      time_out = 1;
+      printf("EMERGENCY aircraft %d reached 30s timeout; will take priority for next slot\n", ai->aircraft_id);
+    }
+
+    if (time_out)
+    {
+      // have priority now (bypasses other aircrafts) now only has to wait for runway slot and controller availability
+      while(aircraft_on_runway >= MAX_RUNWAY_CAPACITY || controller_on_break)
+      {
+        pthread_cond_wait(&empty_runway, &runway_lock);
+      }
+
+      // before entering, remove from queue
+      remove_from_queue(ai);
+
+      // safe to enter now
+      aircraft_on_runway++;
+      aircraft_since_break++;
+      emergency_on_runway++;
+      consecutive_direction++;
+
+      pthread_mutex_unlock(&runway_lock);
+      return;
+
+    }
+
+    // not front, not timed out: wait until someone signals
     pthread_cond_wait(&empty_runway, &runway_lock);
   }
-
-  // aircrafts are now allowed to enter, update the counters and state
-  aircraft_on_runway = aircraft_on_runway + 1;
-  aircraft_since_break = aircraft_since_break + 1;
-  emergency_on_runway = emergency_on_runway + 1;
-  consecutive_direction = consecutive_direction + 1;
-
-  dequeue_waiting();
 
   pthread_mutex_unlock(&runway_lock);
 }
