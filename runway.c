@@ -251,13 +251,15 @@ static int initialize(aircraft_info *ai, char *filename)
   while (fgets(line, sizeof(line), fp) && i < MAX_AIRCRAFT) 
   {
     /* Skip comment lines and empty lines */
-    if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') {
+    if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') 
+    {
       continue;
     }
     
     /* Parse the line */
     if (sscanf(line, "%d%d%d", &(ai[i].aircraft_type), &(ai[i].arrival_time), 
-               &(ai[i].runway_time)) == 3) {
+               &(ai[i].runway_time)) == 3) 
+    {
       /* Assign random fuel reserve between FUEL_MIN and FUEL_MAX */
       ai[i].fuel_reserve = FUEL_MIN + (rand() % (FUEL_MAX - FUEL_MIN + 1));
       i = i + 1;
@@ -412,6 +414,7 @@ static int can_enter_emergency(aircraft_info *ai)
   if (emergencies_served_since_normal > 0) 
   {
     int normal_waiting = (waiting_commercial + waiting_cargo) > 0;
+
     if (normal_waiting && !ai->fuel_emergency && waiting_fuel_emergency == 0) 
     {
       return 0;
@@ -632,16 +635,15 @@ void emergency_enter(aircraft_info *ai)
 
   while (!is_in_front(ai) || !can_enter_emergency(ai) || controller_on_break) 
   {
-      // promote to fuel emergency if time exceeded
-      if (!ai->fuel_emergency && time_elapsed(ai) >= ai->fuel_reserve) 
-      {
-          ai->fuel_emergency = 1;
-          pthread_mutex_unlock(&runway_lock);
-          fuel_emergency_enter(ai);
-          return;
-      }
-
-      pthread_cond_wait(&empty_runway, &runway_lock);
+    // promote to fuel emergency if time exceeded
+    if (!ai->fuel_emergency && time_elapsed(ai) >= ai->fuel_reserve) 
+    {
+      ai->fuel_emergency = 1;
+      pthread_mutex_unlock(&runway_lock);
+      fuel_emergency_enter(ai);
+      return;
+    }
+    pthread_cond_wait(&empty_runway, &runway_lock);
   }
 
   // now it's allowed: dequeue and update counters
@@ -680,28 +682,30 @@ void fuel_emergency_enter(aircraft_info *ai)
     // Adjust waiting counters
     if (ai->aircraft_type == COMMERCIAL) 
     { 
-        if (waiting_commercial > 0) waiting_commercial--; 
-        if (waiting_for_north > 0) waiting_for_north--; 
+      if (waiting_commercial > 0) 
+        waiting_commercial--; 
+      if (waiting_for_north > 0) 
+        waiting_for_north--; 
     }
     else if (ai->aircraft_type == CARGO) 
     { 
-        if (waiting_cargo > 0) waiting_cargo--;
-        if (waiting_for_south > 0) waiting_for_south--; 
+      if (waiting_cargo > 0) 
+        waiting_cargo--;
+      if (waiting_for_south > 0)
+        waiting_for_south--; 
     }
     else // emergency
     { 
-        if (waiting_emergency > 0) waiting_emergency--; 
+      if (waiting_emergency > 0) 
+        waiting_emergency--; 
     }
 
-    if (waiting_fuel_emergency > 0) waiting_fuel_emergency--;
-
     // Wait until runway is available and mixing rules allow it
-    while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || 
-           controller_on_break || 
+    while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || controller_on_break || 
            (ai->aircraft_type == COMMERCIAL && cargo_on_runway > 0) ||
            (ai->aircraft_type == CARGO && commercial_on_runway > 0))
     {
-        pthread_cond_wait(&empty_runway, &runway_lock);
+      pthread_cond_wait(&empty_runway, &runway_lock);
     }
 
     // Enter runway
@@ -710,9 +714,12 @@ void fuel_emergency_enter(aircraft_info *ai)
     consecutive_type = (last_type == ai->aircraft_type) ? consecutive_type + 1 : 1;
     last_type = ai->aircraft_type;
 
-    if (ai->aircraft_type == COMMERCIAL) commercial_on_runway++;
-    else if (ai->aircraft_type == CARGO) cargo_on_runway++;
-    else emergency_on_runway++;
+    if (ai->aircraft_type == COMMERCIAL) 
+      commercial_on_runway++;
+    else if (ai->aircraft_type == CARGO)
+      cargo_on_runway++;
+    else 
+      emergency_on_runway++;
 
     ai->fuel_emergency = 0;
     emergencies_served_since_normal = 0;
@@ -834,7 +841,8 @@ void* commercial_aircraft(void *ai_ptr)
   printf("Commercial aircraft %d has cleared the runway\n", ai->aircraft_id);
 
   if (!(aircraft_on_runway <= MAX_RUNWAY_CAPACITY && aircraft_on_runway >= 0)) {
-    printf("ASSERT FAILURE: aircraft_on_runway=%d (should be 0-%d)\n", aircraft_on_runway, MAX_RUNWAY_CAPACITY);
+    printf("ASSERT FAILURE: aircraft_on_runway=%d (should be 0-%d)\n", aircraft_on_runway, 
+      MAX_RUNWAY_CAPACITY);
     printf("Runway state: commercial=%d, cargo=%d, emergency=%d, direction=%s\n", 
            commercial_on_runway, cargo_on_runway, emergency_on_runway,
            current_direction == NORTH ? "NORTH" : "SOUTH");
