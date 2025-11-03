@@ -468,41 +468,16 @@ void *controller_thread(void *arg)
         pthread_cond_broadcast(&empty_runway); // wake all waiting aircraft
       }
     }
-
-    /* direction switching -> only consider switching when it is empty */
+    /* direction switching -> only switch if runway is empty */
     if (aircraft_on_runway == 0) 
     {
-      if (current_direction == NORTH && waiting_for_south > 0) 
+      if ((current_direction == NORTH && waiting_for_south > 0) ||
+          (current_direction == SOUTH && waiting_for_north > 0)) 
       {
         pthread_mutex_unlock(&runway_lock);
         switch_direction();
         pthread_mutex_lock(&runway_lock);
         pthread_cond_broadcast(&empty_runway);
-      } 
-      else if (current_direction == SOUTH && waiting_for_north > 0) 
-      {
-        pthread_mutex_unlock(&runway_lock);
-        switch_direction();
-        pthread_mutex_lock(&runway_lock);
-        pthread_cond_broadcast(&empty_runway);
-      }
-      else 
-      {
-        /* also consider switching if there are no current-direction waiters but opposite exists */
-        if (current_direction == NORTH && waiting_for_north == 0 && waiting_for_south > 0) 
-        {
-          pthread_mutex_unlock(&runway_lock);
-          switch_direction();
-          pthread_mutex_lock(&runway_lock);
-          pthread_cond_broadcast(&empty_runway);
-        } 
-        else if (current_direction == SOUTH && waiting_for_south == 0 && waiting_for_north > 0) 
-        {
-          pthread_mutex_unlock(&runway_lock);
-          switch_direction();
-          pthread_mutex_lock(&runway_lock);
-          pthread_cond_broadcast(&empty_runway);
-        }
       }
     }
 
@@ -682,28 +657,23 @@ void fuel_emergency_enter(aircraft_info *ai)
     // Adjust waiting counters
     if (ai->aircraft_type == COMMERCIAL) 
     { 
-      if (waiting_commercial > 0) 
-        waiting_commercial--; 
-      if (waiting_for_north > 0) 
-        waiting_for_north--; 
+      waiting_commercial--; 
+      waiting_for_north--; 
     }
     else if (ai->aircraft_type == CARGO) 
     { 
-      if (waiting_cargo > 0) 
-        waiting_cargo--;
-      if (waiting_for_south > 0)
-        waiting_for_south--; 
+      waiting_cargo--;
+      waiting_for_south--; 
     }
     else // emergency
     { 
-      if (waiting_emergency > 0) 
-        waiting_emergency--; 
+      waiting_emergency--; 
     }
 
     // Wait until runway is available and mixing rules allow it
-    while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || controller_on_break || 
-           (ai->aircraft_type == COMMERCIAL && cargo_on_runway > 0) ||
-           (ai->aircraft_type == CARGO && commercial_on_runway > 0))
+    while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || controller_on_break ||
+        (ai->aircraft_type == COMMERCIAL && (cargo_on_runway > 0 || current_direction != NORTH)) ||
+        (ai->aircraft_type == CARGO && (commercial_on_runway > 0 || current_direction != SOUTH)) )
     {
       pthread_cond_wait(&empty_runway, &runway_lock);
     }
