@@ -358,25 +358,23 @@ static int can_enter_runway(aircraft_info *ai)
   if (ai->aircraft_type == EMERGENCY)
     return 1;
 
-  // now to include fairness where too many of same type, and other side waiting
-  if (!ai->fuel_emergency && last_type == ai->aircraft_type && consecutive_type >= 
-    CONSECUTIVE_TYPE_LIMIT) 
-  {
-    if ((ai->aircraft_type == COMMERCIAL && waiting_for_south > 0) 
-      || (ai->aircraft_type == CARGO && waiting_for_north > 0)) 
-    {
-      return 0;
-    }
-  }
+  // enforce consecutive type limit strictly
+if (!ai->fuel_emergency && last_type == ai->aircraft_type &&
+    consecutive_type >= CONSECUTIVE_TYPE_LIMIT) 
+{
+    // same type has hit the limit, must wait even if no opposite type waiting
+    return 0;
+}
 
-  // direction switching enforcement
-  if (consecutive_direction >= DIRECTION_LIMIT) 
-  {
-    if (current_direction == NORTH && waiting_for_south > 0) 
-      return 0;
-    if (current_direction == SOUTH && waiting_for_north > 0) 
-      return 0;
-  }
+// enforce direction limit
+if (consecutive_direction >= DIRECTION_LIMIT) 
+{
+    if ((current_direction == NORTH && waiting_for_south > 0) ||
+        (current_direction == SOUTH && waiting_for_north > 0)) 
+    {
+        return 0;
+    }
+}
 
   // if any fuel emergencies waiting, normal shouldn't jump in front
   if (check_fuel_emergency())
@@ -468,6 +466,7 @@ void *controller_thread(void *arg)
         pthread_cond_broadcast(&empty_runway); // wake all waiting aircraft
       }
     }
+
     /* direction switching -> only switch if runway is empty */
     if (aircraft_on_runway == 0) 
     {
@@ -649,56 +648,56 @@ void emergency_enter(aircraft_info *ai)
  */
 void fuel_emergency_enter(aircraft_info *ai)
 {
-    pthread_mutex_lock(&runway_lock);
+  pthread_mutex_lock(&runway_lock);
 
-    // Remove from queue
-    remove_from_queue(ai);
+  // Remove from queue
+  remove_from_queue(ai);
 
-    // Adjust waiting counters
-    if (ai->aircraft_type == COMMERCIAL) 
-    { 
-      waiting_commercial--; 
-      waiting_for_north--; 
-    }
-    else if (ai->aircraft_type == CARGO) 
-    { 
-      waiting_cargo--;
-      waiting_for_south--; 
-    }
-    else // emergency
-    { 
-      waiting_emergency--; 
-    }
+  // Adjust waiting counters
+  if (ai->aircraft_type == COMMERCIAL) 
+  { 
+    waiting_commercial--; 
+    waiting_for_north--; 
+  }
+  else if (ai->aircraft_type == CARGO) 
+  { 
+    waiting_cargo--;
+    waiting_for_south--; 
+  }
+  else // emergency
+  { 
+    waiting_emergency--; 
+  }
 
-    // Wait until runway is available and mixing rules allow it
-    while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || controller_on_break ||
+  // Wait until runway is available and mixing rules allow it
+  while (aircraft_on_runway >= MAX_RUNWAY_CAPACITY || controller_on_break ||
         (ai->aircraft_type == COMMERCIAL && (cargo_on_runway > 0 || current_direction != NORTH)) ||
         (ai->aircraft_type == CARGO && (commercial_on_runway > 0 || current_direction != SOUTH)) )
-    {
-      pthread_cond_wait(&empty_runway, &runway_lock);
-    }
+  {
+    pthread_cond_wait(&empty_runway, &runway_lock);
+  }
 
-    // Enter runway
-    aircraft_on_runway++;
-    aircraft_since_break++;
-    consecutive_type = (last_type == ai->aircraft_type) ? consecutive_type + 1 : 1;
-    last_type = ai->aircraft_type;
+  // Enter runway
+  aircraft_on_runway++;
+  aircraft_since_break++;
+  consecutive_type = (last_type == ai->aircraft_type) ? consecutive_type + 1 : 1;
+  last_type = ai->aircraft_type;
 
-    if (ai->aircraft_type == COMMERCIAL) 
-      commercial_on_runway++;
-    else if (ai->aircraft_type == CARGO)
-      cargo_on_runway++;
-    else 
-      emergency_on_runway++;
+  if (ai->aircraft_type == COMMERCIAL) 
+    commercial_on_runway++;
+  else if (ai->aircraft_type == CARGO)
+    cargo_on_runway++;
+  else 
+    emergency_on_runway++;
 
-    ai->fuel_emergency = 0;
-    emergencies_served_since_normal = 0;
+  ai->fuel_emergency = 0;
+  emergencies_served_since_normal = 0;
 
-    printf(">>> Aircraft %d ENTERS RUNWAY DUE TO FUEL EMERGENCY\n", ai->aircraft_id);
+  printf(">>> Aircraft %d ENTERS RUNWAY DUE TO FUEL EMERGENCY\n", ai->aircraft_id);
 
-    // Wake up other waiting aircraft in case runway is free
-    pthread_cond_broadcast(&empty_runway);
-    pthread_mutex_unlock(&runway_lock);
+  // Wake up other waiting aircraft in case runway is free
+  pthread_cond_broadcast(&empty_runway);
+  pthread_mutex_unlock(&runway_lock);
 }
 
 /* 
@@ -760,12 +759,9 @@ static void emergency_leave()
 {
   pthread_mutex_lock(&runway_lock);
 
-   aircraft_on_runway--;
+  aircraft_on_runway--;
   emergency_on_runway--;
   consecutive_direction++;
-
-  /* after an emergency leaves we still might want to allow a normal aircraft,
-     so broadcast to wake all waiting threads */
 
   // broadcast so waiting aircrafts can recheck conditions
   pthread_cond_broadcast(&empty_runway);
